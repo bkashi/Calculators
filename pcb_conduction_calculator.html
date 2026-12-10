@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCB Conduction</title>
+<style>
+  :root { --bg: #eef0f3; --panel: #fff; --text: #1d2228; --muted: #6a737d; --line: #c4c9d0; --accent: #2f7bd8;
+          --cu: #c8823a; --cu-light: #e9c9a4; --diel: #7f9b6a; --err: #c62828; --head: #f3f5f8; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #1b1e22; --panel: #2a2f36; --text: #e4e7eb; --muted: #9aa3b0; --line: #454c56;
+          --head: #343a42; --cu: #d8924a; --cu-light: #7a5a3a; --diel: #6f8a5c; --err: #ff8a80; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  /* fills the window, but never narrower than 1040 px: text never wraps when zooming in; scroll sideways past that */
+  main { min-width: 1040px; padding: 16px; box-sizing: border-box; }
+  th, td, .res td, .hint { white-space: nowrap; }
+  .panel > .hint, .method .hint, #err { white-space: normal; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  h1 { font-size: 18px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 8px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  input, select, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; }
+  input[type=number] { width: 5em; }
+  button { cursor: pointer; background: var(--head); padding: 3px 10px; }
+  button.icon { padding: 1px 6px; min-width: 24px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 4px 5px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  td.num, th.num, td.nw { white-space: nowrap; }
+  th { background: var(--head); font-weight: 600; font-size: 12.5px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .modecell { display: flex; gap: 6px; align-items: center; }
+  .modecell span { white-space: nowrap; }
+  .acts { display: flex; gap: 2px; justify-content: flex-end; }
+  #layers th:nth-child(2) { width: 22%; } #layers th:nth-child(5) { width: 30%; }
+  .bad { border-color: var(--err) !important; outline: 1px solid var(--err); }
+  .err { color: var(--err); }
+  .res { width: 100%; }
+  .res td.v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .res td { border: none; padding: 2px 8px 2px 0; }
+  .res td.hint { width: 7.5em; }
+  .res select { max-width: 100%; }
+  .cols { display: flex; gap: 14px; } .cols > div { flex: 1 1 0; min-width: 0; }
+  canvas { width: 100%; display: block; }
+  code { font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="panel">
+    <h1>PCB Conduction — effective conductivity of a layered board</h1>
+    <div class="hint">Standalone test page for the CommentariuM tool. Each layer is either a base material with a copper fraction,
+      or given directly by its orthotropic conductivities k<sub>x</sub>, k<sub>y</sub>, k<sub>z</sub>.</div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="justify-content: space-between">
+      <h2 style="margin:0">Stack-up <span class="hint">(top to bottom; thickness t in µm)</span></h2>
+      <div class="row">
+        <label>Example: <select id="preset">
+          <option value="">—</option>
+          <option value="fr4_2">2-layer FR-4, 1.6 mm</option>
+          <option value="fr4_4">4-layer FR-4, 1.6 mm</option>
+          <option value="fr4_6">6-layer FR-4, 1.6 mm</option>
+          <option value="flex2">2-layer polyimide flex</option>
+        </select></label>
+        <button id="addLayer">+ Add layer</button>
+      </div>
+    </div>
+    <div class="scroll" style="margin-top:8px">
+      <table id="layers">
+        <thead><tr>
+          <th>#</th><th>Name</th><th class="num">t [µm]</th><th>Input</th><th>Values</th>
+          <th class="num">k<sub>x</sub></th><th class="num">k<sub>y</sub></th><th class="num">k<sub>z</sub></th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="hint" style="margin-top:6px">1 oz copper ≈ 35 µm. Layer k columns are in W/(m·K).
+      Base material: pick one, or choose “k =” and type its conductivity.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Cross-section <span class="hint">(thin layers drawn at a minimum height; copper strips show the copper fraction)</span></h2>
+    <canvas id="stack" height="10"></canvas>
+  </div>
+
+  <div class="cols">
+    <div class="panel">
+      <h2>Options</h2>
+      <table class="res">
+        <tr><td>Copper conductivity k<sub>Cu</sub></td><td><input type="number" id="kcu" value="390" step="any"></td><td class="hint">W/(m·K)</td></tr>
+        <tr><td>Through-plane in a mixed layer</td><td colspan="2"><select id="zmix">
+          <option value="par">parallel</option>
+          <option value="ser">series (lower bound)</option></select></td></tr>
+        <tr><td>Board length L (along x)</td><td><input type="number" id="L" value="50" step="any"></td><td class="hint">mm</td></tr>
+        <tr><td>Board width W (along y)</td><td><input type="number" id="W" value="50" step="any"></td><td class="hint">mm</td></tr>
+      </table>
+      <div class="hint" style="margin-top:6px">Parallel: the copper in a layer spans its thickness. Series: a lower bound.<br>L and W only matter for the resistances R<sub>x</sub>, R<sub>y</sub>, R<sub>z</sub>.</div>
+    </div>
+    <div class="panel">
+      <h2>Results</h2>
+      <table class="res" id="results"></table>
+      <div id="err" class="err"></div>
+    </div>
+  </div>
+
+
+  <div class="panel">
+    <h2>Layer shares</h2>
+    <div class="scroll"><table id="shares"><thead><tr>
+      <th>#</th><th>Name</th><th class="num">t [µm]</th><th class="num">share of in-plane conductance (x)</th>
+      <th class="num">share of through-plane resistance</th></tr></thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="panel method">
+    <h2>Method</h2>
+    <div class="hint" style="font-size:13px">
+      <p><b>Layer from base material + copper fraction φ:</b>
+        k<sub>x</sub> = k<sub>y</sub> = φ·k<sub>Cu</sub> + (1−φ)·k<sub>b,xy</sub> (copper and resin side by side along the layer).
+        Through the layer: parallel k<sub>z</sub> = φ·k<sub>Cu</sub> + (1−φ)·k<sub>b,z</sub>, or series
+        1/k<sub>z</sub> = φ/k<sub>Cu</sub> + (1−φ)/k<sub>b,z</sub> (lower bound).</p>
+      <p><b>Board:</b> in-plane the layers conduct in parallel, k<sub>x</sub> = Σ k<sub>x,i</sub> t<sub>i</sub> / Σ t<sub>i</sub>;
+        through the board they are in series, k<sub>z</sub> = Σ t<sub>i</sub> / Σ (t<sub>i</sub> / k<sub>z,i</sub>).</p>
+      <p><b>Resistances:</b> R<sub>x</sub> = L / (k<sub>x</sub>·t·W), R<sub>y</sub> = W / (k<sub>y</sub>·t·L),
+        R<sub>z</sub> = t / (k<sub>z</sub>·L·W). Sheet conductance G<sub>□</sub> = k<sub>x</sub>·t (W/K per square).</p>
+      <p>This is the usual 1-D layered model. It assumes copper continuous along the heat-flow direction; traces that
+        run across the flow, vias and thermal spreading are not included (thermal vias can be modelled as a layer with
+        its own k<sub>z</sub> in the orthotropic mode).</p>
+    </div>
+  </div>
+</main>
+
+<script>
+// Base materials: in-plane / through-plane conductivity, W/(m·K) (typical datasheet / literature values)
+const MATERIALS = {
+  fr4:   { name: "FR-4",            kxy: 0.81, kz: 0.29 },
+  pi:    { name: "Polyimide (PI)",  kxy: 0.12, kz: 0.12 },
+  ro4350:{ name: "Rogers RO4350B",  kxy: 0.69, kz: 0.69 },
+  mask:  { name: "Solder mask",     kxy: 0.25, kz: 0.25 },
+  ims:   { name: "IMS dielectric",  kxy: 2.2,  kz: 2.2 },
+  al:    { name: "Aluminium (IMS base)", kxy: 150, kz: 150 },
+  custom:{ name: "k =",             kxy: null, kz: null },
+};
+let layers = [];
+const $ = id => document.getElementById(id);
+const fmt = (v, d = 3) => !isFinite(v) ? "—" : Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0)
+  ? v.toExponential(d - 1) : (+v.toPrecision(d + 1)).toString();
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+function L(name, t, mat, cu, kb) { return { name, t, mode: "mat", mat, cu, kb: kb ?? 1, kx: 1, ky: 1, kz: 1 }; }
+const PRESETS = {
+  fr4_2: [L("Top Cu", 35, "fr4", 30), L("Core", 1530, "fr4", 0), L("Bottom Cu", 35, "fr4", 30)],
+  fr4_4: [L("Top Cu", 35, "fr4", 30), L("Prepreg", 200, "fr4", 0), L("GND plane", 35, "fr4", 95),
+          L("Core", 1060, "fr4", 0), L("PWR plane", 35, "fr4", 80), L("Prepreg", 200, "fr4", 0), L("Bottom Cu", 35, "fr4", 30)],
+  fr4_6: [L("Top Cu", 35, "fr4", 30), L("Prepreg", 120, "fr4", 0), L("GND", 35, "fr4", 95), L("Core", 360, "fr4", 0),
+          L("Signal 3", 35, "fr4", 20), L("Prepreg", 300, "fr4", 0), L("Signal 4", 35, "fr4", 20), L("Core", 360, "fr4", 0),
+          L("PWR", 35, "fr4", 80), L("Prepreg", 120, "fr4", 0), L("Bottom Cu", 35, "fr4", 30)],
+  flex2: [L("Coverlay", 25, "pi", 0), L("Top Cu", 18, "pi", 40), L("PI core", 50, "pi", 0), L("Bottom Cu", 18, "pi", 40), L("Coverlay", 25, "pi", 0)],
+};
+
+function layerK(ly, kcu, zmix) {
+  if (ly.mode === "ortho") return { kx: +ly.kx, ky: +ly.ky, kz: +ly.kz };
+  const m = MATERIALS[ly.mat];
+  const bxy = m.kxy ?? +ly.kb, bz = m.kz ?? +ly.kb, f = Math.min(100, Math.max(0, +ly.cu)) / 100;
+  const kx = f * kcu + (1 - f) * bxy;
+  const kz = zmix === "ser" ? 1 / (f / kcu + (1 - f) / bz) : f * kcu + (1 - f) * bz;
+  return { kx, ky: kx, kz };
+}
+
+function buildRows() {
+  const tb = document.querySelector("#layers tbody");
+  tb.innerHTML = "";
+  layers.forEach((ly, i) => {
+    const tr = document.createElement("tr");
+    const matOpts = Object.entries(MATERIALS).map(([k, m]) => `<option value="${k}"${k === ly.mat ? " selected" : ""}>${m.name}</option>`).join("");
+    const vals = ly.mode === "mat"
+      ? `<div class="modecell"><select data-f="mat" style="flex:1;min-width:10em">${matOpts}</select>
+           <input type="number" step="any" data-f="kb" value="${ly.kb}" title="Base material k [W/(m·K)]" style="width:4.5em;${ly.mat === "custom" ? "" : "display:none"}">
+           <span>Cu <input type="number" step="any" min="0" max="100" data-f="cu" value="${ly.cu}" style="width:4.2em"> %</span></div>`
+      : `<div class="modecell"><span>k<sub>x</sub> <input type="number" step="any" data-f="kx" value="${ly.kx}" style="width:4.5em"></span>
+           <span>k<sub>y</sub> <input type="number" step="any" data-f="ky" value="${ly.ky}" style="width:4.5em"></span>
+           <span>k<sub>z</sub> <input type="number" step="any" data-f="kz" value="${ly.kz}" style="width:4.5em"></span></div>`;
+    tr.innerHTML = `<td>${i + 1}</td>
+      <td><input type="text" data-f="name" value="${esc(ly.name)}" style="width:100%;min-width:7em;box-sizing:border-box"></td>
+      <td class="num" data-label="t [µm]"><input type="number" step="any" min="0" data-f="t" value="${ly.t}"></td>
+      <td><select data-f="mode"><option value="mat">material + Cu %</option><option value="ortho">orthotropic k</option></select></td>
+      <td>${vals}</td>
+      <td class="num kv" data-label="kx" data-o="kx"></td><td class="num kv" data-label="ky" data-o="ky"></td><td class="num kv" data-label="kz" data-o="kz"></td>
+      <td class="acts-td"><div class="acts"><button class="icon" data-a="up" title="Move up">↑</button><button class="icon" data-a="dn" title="Move down">↓</button>
+          <button class="icon" data-a="dup" title="Duplicate">⧉</button><button class="icon" data-a="del" title="Delete">✕</button></div></td>`;
+    tr.querySelector('[data-f="mode"]').value = ly.mode;
+    tr.querySelectorAll("[data-f]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+      const f = el.dataset.f;
+      if (f === "name") ly.name = el.value;
+      else if (f === "mode" || f === "mat") {
+        ly[f] = el.value;
+        if (f === "mode" && el.value === "ortho") {   // start from the current layer values
+          const k = layerK({ ...ly, mode: "mat" }, +$("kcu").value || 390, $("zmix").value);
+          ly.kx = +fmt(k.kx); ly.ky = +fmt(k.ky); ly.kz = +fmt(k.kz);
+        }
+        buildRows();
+      } else ly[f] = el.value;
+      compute();
+    }));
+    tr.querySelectorAll("[data-a]").forEach(b => b.addEventListener("click", () => {
+      const a = b.dataset.a;
+      if (a === "del") layers.splice(i, 1);
+      else if (a === "dup") layers.splice(i + 1, 0, { ...ly });
+      else if (a === "up" && i > 0) [layers[i - 1], layers[i]] = [layers[i], layers[i - 1]];
+      else if (a === "dn" && i < layers.length - 1) [layers[i + 1], layers[i]] = [layers[i], layers[i + 1]];
+      buildRows(); compute();
+    }));
+    tb.appendChild(tr);
+  });
+}
+
+function compute() {
+  const kcu = +$("kcu").value, zmix = $("zmix").value, Lm = +$("L").value / 1000, Wm = +$("W").value / 1000;
+  const rows = [...document.querySelectorAll("#layers tbody tr")];
+  let errs = [], sumT = 0, sumKxT = 0, sumKyT = 0, sumR = 0, cuT = 0;
+  const per = [];
+  $("kcu").classList.toggle("bad", !(kcu > 0));
+  layers.forEach((ly, i) => {
+    const tr = rows[i];
+    const t = +ly.t * 1e-6;
+    const bad = [];
+    if (!(t > 0)) bad.push("t");
+    if (ly.mode === "mat") {
+      if (!(+ly.cu >= 0 && +ly.cu <= 100)) bad.push("cu");
+      if (ly.mat === "custom" && !(+ly.kb > 0)) bad.push("kb");
+    } else for (const f of ["kx", "ky", "kz"]) if (!(+ly[f] > 0)) bad.push(f);
+    tr.querySelectorAll("[data-f]").forEach(el => el.classList.toggle("bad", bad.includes(el.dataset.f)));
+    if (bad.length || !(kcu > 0)) { errs.push(i + 1); per.push(null); ["kx", "ky", "kz"].forEach(o => tr.querySelector(`[data-o=${o}]`).textContent = "—"); return; }
+    const k = layerK(ly, kcu, zmix);
+    ["kx", "ky", "kz"].forEach(o => tr.querySelector(`[data-o=${o}]`).textContent = fmt(k[o]));
+    per.push({ t, ...k });
+    sumT += t; sumKxT += k.kx * t; sumKyT += k.ky * t; sumR += t / k.kz;
+    if (ly.mode === "mat") cuT += t * (+ly.cu) / 100;
+  });
+  $("err").textContent = !layers.length ? "Add a layer." : errs.length ? `Check layer ${errs.join(", ")} (values must be positive, Cu 0–100 %).` : "";
+  const ok = layers.length && !errs.length && kcu > 0;
+  const kx = sumKxT / sumT, ky = sumKyT / sumT, kz = sumT / sumR;
+  const res = ok ? [
+    ["Total thickness t", fmt(sumT * 1e3, 4), "mm"],
+    ["Equivalent copper thickness", fmt(cuT * 1e6, 4), "µm"],
+    ["Copper volume fraction", fmt(100 * cuT / sumT), "%"],
+    ["In-plane k<sub>x</sub>", fmt(kx, 4), "W/(m·K)"],
+    ["In-plane k<sub>y</sub>", fmt(ky, 4), "W/(m·K)"],
+    ["Through-plane k<sub>z</sub>", fmt(kz, 4), "W/(m·K)"],
+    ["Anisotropy k<sub>x</sub>/k<sub>z</sub>", fmt(kx / kz), ""],
+    ["Sheet conductance k<sub>x</sub>·t (per square)", fmt(kx * sumT * 1e3, 4), "mW/K"],
+    ["Through-plane resistance per area", fmt(sumR * 1e6, 4), "K·mm²/W"],
+    ...(Lm > 0 && Wm > 0 ? [
+      ["R<sub>x</sub> (L along x)", fmt(Lm / (kx * sumT * Wm), 4), "K/W"],
+      ["R<sub>y</sub> (W along y)", fmt(Wm / (ky * sumT * Lm), 4), "K/W"],
+      ["R<sub>z</sub> (through L×W)", fmt(sumR / (Lm * Wm), 4), "K/W"]] : []),
+  ] : [];
+  $("results").innerHTML = res.map(([n, v, u]) => `<tr><td>${n}</td><td class="v">${v}</td><td class="hint">${u}</td></tr>`).join("");
+  $("shares").querySelector("tbody").innerHTML = ok ? layers.map((ly, i) => `<tr><td>${i + 1}</td><td>${esc(ly.name)}</td>
+      <td class="num">${fmt(+ly.t, 4)}</td><td class="num">${fmt(100 * per[i].kx * per[i].t / sumKxT)} %</td>
+      <td class="num">${fmt(100 * (per[i].t / per[i].kz) / sumR)} %</td></tr>`).join("") : "";
+  drawStack(per, kcu);
+}
+
+function drawStack(per, kcu) {
+  const cv = $("stack"), css = getComputedStyle(document.documentElement);
+  const w = cv.clientWidth || 800, dpr = window.devicePixelRatio || 1;
+  const valid = per.filter(Boolean);
+  const T = valid.reduce((a, p) => a + p.t, 0) || 1;
+  const hs = per.map(p => p ? Math.max(14, 260 * p.t / T) : 14);
+  const H = hs.reduce((a, b) => a + b, 0) + 2;
+  cv.style.height = H + "px"; cv.width = w * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+  const cu = css.getPropertyValue("--cu").trim(), diel = css.getPropertyValue("--diel").trim(), txt = css.getPropertyValue("--text").trim();
+  let y = 1; ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+  layers.forEach((ly, i) => {
+    const h = hs[i], x0 = 140, ww = w - x0 - 4;
+    ctx.fillStyle = diel; ctx.fillRect(x0, y, ww, h);
+    if (ly.mode === "mat") {
+      const f = Math.min(1, Math.max(0, +ly.cu / 100 || 0));
+      ctx.fillStyle = cu;   // copper as evenly spread strips
+      const n = f >= 0.999 ? 1 : 12, sw = ww / n;
+      for (let k = 0; k < n; k++) ctx.fillRect(x0 + k * sw, y, sw * f, h);
+    } else { ctx.fillStyle = cu; ctx.globalAlpha = 0.45; ctx.fillRect(x0, y, ww, h); ctx.globalAlpha = 1; }
+    ctx.fillStyle = txt; ctx.fillText(`${i + 1}. ${ly.name}`.slice(0, 22), 4, y + h / 2);
+    y += h;
+  });
+}
+
+$("addLayer").addEventListener("click", () => { layers.push(L("Layer", 100, "fr4", 0)); buildRows(); compute(); });
+$("preset").addEventListener("change", e => { if (PRESETS[e.target.value]) { layers = PRESETS[e.target.value].map(l => ({ ...l })); buildRows(); compute(); } e.target.value = ""; });
+for (const id of ["kcu", "zmix", "L", "W"]) $(id).addEventListener(id === "zmix" ? "change" : "input", compute);
+window.addEventListener("resize", compute);
+layers = PRESETS.fr4_4.map(l => ({ ...l }));
+buildRows(); compute();
+</script>
+</body>
+</html>
