@@ -66,6 +66,9 @@
           <option value="flex2">2-layer polyimide flex</option>
         </select></label>
         <button id="addLayer">+ Add layer</button>
+        <button id="saveStack" title="Save the stack-up and options to a .json file">Save…</button>
+        <button id="loadStack" title="Load a stack-up saved before">Load…</button>
+        <input type="file" id="loadFile" accept=".json,application/json" style="display:none">
       </div>
     </div>
     <div class="scroll" style="margin-top:8px">
@@ -288,6 +291,47 @@ function drawStack(per, kcu) {
     y += h;
   });
 }
+
+// ---- save / load the stack-up (.json) ----
+const STACK_TYPE = "commentarium-pcb-stackup";
+const LAYER_KEYS = ["name", "t", "mode", "mat", "cu", "kb", "kx", "ky", "kz"];
+function stackData() {
+  return { type: STACK_TYPE, version: 1, kcu: +$("kcu").value, zmix: $("zmix").value, L: +$("L").value, W: +$("W").value,
+           layers: layers.map(ly => Object.fromEntries(LAYER_KEYS.map(k => [k, k === "name" || k === "mode" || k === "mat" ? ly[k] : +ly[k]]))) };
+}
+let stackName = "stackup.json";
+async function saveStack() {
+  const text = JSON.stringify(stackData(), null, 1);
+  if (window.showSaveFilePicker) {   // Chrome / Edge: real Save As dialog
+    try {
+      const h = await showSaveFilePicker({ suggestedName: stackName, types: [{ description: "Stack-up", accept: { "application/json": [".json"] } }] });
+      const w = await h.createWritable(); await w.write(text); await w.close(); stackName = h.name; return;
+    } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = stackName; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function applyStack(d) {
+  if (!d || d.type !== STACK_TYPE || !Array.isArray(d.layers)) throw new Error("not a stack-up file");
+  const num = (v, def) => (typeof v === "number" && isFinite(v)) ? v : def;
+  layers = d.layers.map(l => ({
+    name: String(l.name ?? "Layer"), t: num(l.t, 35),
+    mode: l.mode === "ortho" ? "ortho" : "mat", mat: MATERIALS[l.mat] ? l.mat : "fr4",
+    cu: num(l.cu, 0), kb: num(l.kb, 1), kx: num(l.kx, 1), ky: num(l.ky, 1), kz: num(l.kz, 1) }));
+  $("kcu").value = num(d.kcu, 390); $("zmix").value = d.zmix === "ser" ? "ser" : "par";
+  $("L").value = num(d.L, 50); $("W").value = num(d.W, 50);
+  buildRows(); compute();
+}
+$("saveStack").addEventListener("click", saveStack);
+$("loadStack").addEventListener("click", () => $("loadFile").click());
+$("loadFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try { applyStack(JSON.parse(await f.text())); stackName = f.name; $("err").textContent = ""; }
+  catch (err) { $("err").textContent = `Could not load ${f.name}: ${err.message}.`; }
+});
 
 $("addLayer").addEventListener("click", () => { layers.push(L("Layer", 100, "fr4", 0)); buildRows(); compute(); });
 $("preset").addEventListener("change", e => { if (PRESETS[e.target.value]) { layers = PRESETS[e.target.value].map(l => ({ ...l })); buildRows(); compute(); } e.target.value = ""; });
