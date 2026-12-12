@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluid Properties</title>
+<style>
+  :root { --bg: #eef0f3; --panel: #fff; --text: #1d2228; --muted: #6a737d; --line: #c4c9d0; --accent: #2f7bd8;
+          --err: #c62828; --head: #f3f5f8; --curve: #2f7bd8; --dot: #e07b28; --grid: #e3e6ea; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #1b1e22; --panel: #2a2f36; --text: #e4e7eb; --muted: #9aa3b0; --line: #454c56;
+          --head: #343a42; --err: #ff8a80; --curve: #6fb0ff; --dot: #ffa45c; --grid: #363c44; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  /* fills the window, but never narrower than 1040 px: text never wraps when zooming in; scroll sideways past that */
+  main { min-width: 1040px; padding: 16px; box-sizing: border-box; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  h1 { font-size: 18px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 8px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  input, select, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px; }
+  input[type=text] { width: 7em; }
+  button, a.btn { cursor: pointer; background: var(--head); padding: 3px 10px; color: inherit; text-decoration: none;
+                  border: 1px solid var(--line); border-radius: 4px; font-size: 14px; }
+  .row { display: flex; gap: 14px; align-items: center; }
+  .cols { display: flex; gap: 14px; align-items: flex-start; } .cols > div { flex: 1 1 0; min-width: 0; }
+  .form { display: grid; grid-template-columns: auto auto auto 1fr; gap: 8px 10px; align-items: center; }
+  .form label { white-space: nowrap; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: var(--head); font-weight: 600; font-size: 12.5px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #res td.num { font-weight: 600; }
+  #res td.u, #res td.sym { color: var(--muted); }
+  .err { color: var(--err); min-height: 1.4em; }
+  .bad { border-color: var(--err) !important; outline: 1px solid var(--err); }
+  canvas { width: 100%; height: 340px; display: block; }
+  #tbl { max-height: 360px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 4px; }
+  #tbl th { position: sticky; top: 0; }
+  sub { font-size: 75%; }
+</style>
+</head>
+<body>
+<main>
+  <div class="panel row" style="justify-content: space-between">
+    <div>
+      <h1>Fluid Properties — air, water and 50/50 water–ethylene glycol</h1>
+      <div class="hint">Density, specific heat, viscosity, thermal conductivity, diffusivity and Prandtl number from reference tables,
+        interpolated with monotone cubic curves. Nothing is extrapolated.</div>
+    </div>
+    <a class="btn" href="Fluid%20Properties%20-%20Theory%20and%20Data.pdf" target="_blank" rel="noopener"
+       title="Theory, data sources, interpolation and verification">📖 Theory (PDF)</a>
+  </div>
+
+  <div class="cols">
+    <div>
+      <div class="panel">
+        <h2>Conditions</h2>
+        <div class="form">
+          <label for="fluid">Fluid</label>
+          <select id="fluid" style="grid-column: 2 / 4"></select><span></span>
+          <label for="T">Temperature</label>
+          <input id="T" type="text" value="25" spellcheck="false">
+          <select id="Tu"><option>°C</option><option>K</option><option>°F</option></select><span></span>
+          <label for="p" id="pLbl">Pressure</label>
+          <input id="p" type="text" value="1" spellcheck="false">
+          <select id="pu"><option>atm</option><option>bar</option><option>kPa</option><option>Pa</option><option>psi</option></select>
+          <span class="hint" id="pNote"></span>
+        </div>
+        <div class="hint" id="range" style="margin-top:8px"></div>
+      </div>
+      <div class="panel">
+        <div class="row" style="justify-content: space-between">
+          <h2 style="margin:0">Properties</h2>
+          <button id="copyRes" title="Copy the table (tab-separated) for a spreadsheet or a CommentariuM sheet">Copy</button>
+        </div>
+        <table id="res" style="margin-top:8px">
+          <thead><tr><th>Property</th><th></th><th class="num">SI</th><th></th><th class="num">English</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="err" id="err"></div>
+        <div class="hint" id="note"></div>
+      </div>
+    </div>
+    <div>
+      <div class="panel">
+        <div class="row" style="justify-content: space-between">
+          <h2 style="margin:0">Curve</h2>
+          <label>Property <select id="plotProp"></select></label>
+        </div>
+        <canvas id="plot" style="margin-top:8px"></canvas>
+        <div class="hint">Dots: table values. Line: the interpolation used. The marker is the temperature above.</div>
+      </div>
+      <div class="panel">
+        <div class="row" style="justify-content: space-between">
+          <h2 style="margin:0">Property table</h2>
+          <div class="row" style="gap:8px">
+            <label>from <input id="t1" type="text" value="0" style="width:4.5em"></label>
+            <label>to <input id="t2" type="text" value="100" style="width:4.5em"></label>
+            <label>step <input id="dt" type="text" value="10" style="width:4em"></label>
+            <span class="hint" id="tblU">°C</span>
+            <button id="copyTbl" title="Copy the table (tab-separated)">Copy</button>
+          </div>
+        </div>
+        <div id="tbl"><table><thead></thead><tbody></tbody></table></div>
+        <div class="err" id="tblErr"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// Air, Incropera Table A.4 (densities at 1 bar): T [K], rho [kg/m3], cp [kJ/(kg K)], mu*1e7 [N s/m2], k*1e3 [W/(m K)]
+const AIR = [
+    [100, 3.5562, 1.032, 71.1, 9.34],
+    [150, 2.3364, 1.012, 103.4, 13.8],
+    [200, 1.7458, 1.007, 132.5, 18.1],
+    [250, 1.3947, 1.006, 159.6, 22.3],
+    [300, 1.1614, 1.007, 184.6, 26.3],
+    [350, 0.995, 1.009, 208.2, 30.0],
+    [400, 0.8711, 1.014, 230.1, 33.8],
+    [450, 0.774, 1.021, 250.7, 37.3],
+    [500, 0.6964, 1.03, 270.1, 40.7],
+    [550, 0.6329, 1.04, 288.4, 43.9],
+    [600, 0.5804, 1.051, 305.8, 46.9],
+    [650, 0.5356, 1.063, 322.5, 49.7],
+    [700, 0.4975, 1.075, 338.8, 52.4],
+    [750, 0.4643, 1.087, 354.6, 54.9],
+    [800, 0.4354, 1.099, 369.8, 57.3],
+    [850, 0.4097, 1.11, 384.3, 59.6],
+    [900, 0.3868, 1.121, 398.1, 62.0],
+    [950, 0.3666, 1.131, 411.3, 64.3],
+    [1000, 0.3482, 1.141, 424.4, 66.7],
+    [1100, 0.3166, 1.159, 449.0, 71.5],
+    [1200, 0.2902, 1.175, 473.0, 76.3],
+    [1300, 0.2679, 1.189, 496.0, 82.0],
+    [1400, 0.2488, 1.207, 530.0, 91.0],
+    [1500, 0.2322, 1.23, 557.0, 100.0],
+    [1600, 0.2177, 1.248, 584.0, 106.0],
+    [1700, 0.2049, 1.267, 611.0, 113.0],
+    [1800, 0.1935, 1.286, 637.0, 120.0],
+    [1900, 0.1833, 1.307, 663.0, 128.0],
+    [2000, 0.1741, 1.337, 689.0, 137.0],
+    [2100, 0.1658, 1.372, 715.0, 147.0],
+    [2200, 0.1582, 1.417, 740.0, 160.0],
+    [2300, 0.1513, 1.478, 766.0, 175.0],
+    [2400, 0.1448, 1.558, 792.0, 196.0],
+    [2500, 0.1389, 1.665, 818.0, 222.0],
+    [3000, 0.1135, 2.726, 955.0, 486.0]];
+// Saturated liquid water, Incropera Table A.6: T [K], v*1e3 [m3/kg], cp [kJ/(kg K)], mu*1e6 [N s/m2], k*1e3 [W/(m K)]
+const WATER = [
+    [273.15, 1.0, 4.217, 1750, 569],
+    [275, 1.0, 4.211, 1652, 574],
+    [280, 1.0, 4.198, 1422, 582],
+    [285, 1.0, 4.189, 1225, 590],
+    [290, 1.001, 4.184, 1080, 598],
+    [295, 1.002, 4.181, 959, 606],
+    [300, 1.003, 4.179, 855, 613],
+    [305, 1.005, 4.178, 769, 620],
+    [310, 1.007, 4.178, 695, 628],
+    [315, 1.009, 4.179, 631, 634],
+    [320, 1.011, 4.18, 577, 640],
+    [325, 1.013, 4.182, 528, 645],
+    [330, 1.016, 4.184, 489, 650],
+    [335, 1.018, 4.186, 453, 656],
+    [340, 1.021, 4.188, 420, 660],
+    [345, 1.024, 4.191, 389, 664],
+    [350, 1.027, 4.195, 365, 668],
+    [355, 1.03, 4.199, 343, 671],
+    [360, 1.034, 4.203, 324, 674],
+    [365, 1.038, 4.209, 306, 677],
+    [370, 1.041, 4.214, 289, 679],
+    [373.15, 1.044, 4.217, 279, 680],
+    [380, 1.049, 4.226, 260, 683],
+    [390, 1.058, 4.239, 237, 686],
+    [400, 1.067, 4.256, 217, 688],
+    [410, 1.077, 4.278, 200, 688],
+    [420, 1.088, 4.302, 185, 688],
+    [430, 1.099, 4.331, 173, 685],
+    [440, 1.11, 4.36, 162, 682],
+    [450, 1.123, 4.4, 152, 678],
+    [460, 1.137, 4.44, 143, 673],
+    [470, 1.152, 4.48, 136, 667],
+    [480, 1.167, 4.53, 129, 660],
+    [490, 1.184, 4.59, 124, 651],
+    [500, 1.203, 4.66, 118, 642],
+    [510, 1.222, 4.74, 113, 631],
+    [520, 1.244, 4.84, 108, 621],
+    [530, 1.268, 4.95, 104, 608],
+    [540, 1.294, 5.08, 101, 594],
+    [550, 1.323, 5.24, 97, 580],
+    [560, 1.355, 5.43, 94, 563],
+    [570, 1.392, 5.68, 91, 548],
+    [580, 1.433, 6.0, 88, 528],
+    [590, 1.482, 6.41, 84, 513],
+    [600, 1.541, 7.0, 81, 497]];
+// Water / ethylene glycol 50/50 by volume, ASHRAE Handbook data (CoolProp INCOMP::AEG[0.5]):
+// T [K], rho [kg/m3], cp [kJ/(kg K)], mu [mPa s], k [W/(m K)]
+const EG50 = [
+    [238.15, 1089.9, 3.0682, 60.4097, 0.3275],
+    [243.15, 1089.0, 3.0875, 42.7523, 0.3333],
+    [248.15, 1088.0, 3.1068, 30.9382, 0.3388],
+    [253.15, 1086.9, 3.1261, 22.8703, 0.3442],
+    [258.15, 1085.6, 3.1454, 17.2523, 0.3494],
+    [263.15, 1084.2, 3.1648, 13.2674, 0.3544],
+    [268.15, 1082.7, 3.1841, 10.3906, 0.3592],
+    [273.15, 1081.1, 3.2034, 8.279, 0.3638],
+    [278.15, 1079.3, 3.2227, 6.7042, 0.3682],
+    [283.15, 1077.5, 3.242, 5.5121, 0.3724],
+    [288.15, 1075.5, 3.2613, 4.5967, 0.3765],
+    [293.15, 1073.3, 3.2806, 3.8841, 0.3803],
+    [298.15, 1071.1, 3.2999, 3.322, 0.384],
+    [303.15, 1068.7, 3.3192, 2.8731, 0.3874],
+    [308.15, 1066.3, 3.3385, 2.5102, 0.3907],
+    [313.15, 1063.7, 3.3579, 2.2131, 0.3938],
+    [318.15, 1060.9, 3.3772, 1.9671, 0.3967],
+    [323.15, 1058.1, 3.3965, 1.7608, 0.3994],
+    [328.15, 1055.1, 3.4158, 1.5857, 0.4019],
+    [333.15, 1052.0, 3.4351, 1.4353, 0.4042],
+    [338.15, 1048.8, 3.4544, 1.3043, 0.4063],
+    [343.15, 1045.5, 3.4737, 1.1889, 0.4082],
+    [348.15, 1042.0, 3.493, 1.0859, 0.4099],
+    [353.15, 1038.5, 3.5123, 0.9928, 0.4115],
+    [358.15, 1034.8, 3.5317, 0.9076, 0.4128],
+    [363.15, 1030.9, 3.551, 0.8289, 0.4139],
+    [368.15, 1027.0, 3.5703, 0.7555, 0.4149],
+    [373.15, 1022.9, 3.5896, 0.6864, 0.4156]];
+
+
+// ---- monotone piecewise-cubic Hermite interpolation (Fritsch–Carlson, weighted harmonic mean slopes) ----
+function pchip(xs, ys) {
+  const n = xs.length, h = [], d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) { h.push(xs[i + 1] - xs[i]); d.push((ys[i + 1] - ys[i]) / h[i]); }
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) m[i] = 0;
+    else { const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1]; m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]); }
+  }
+  return t => {
+    let i = 0, lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (xs[mid] <= t) lo = mid; else hi = mid; }
+    i = Math.min(lo, n - 2);
+    const s = (t - xs[i]) / h[i];
+    const h00 = (1 + 2 * s) * (1 - s) ** 2, h10 = s * (1 - s) ** 2, h01 = s * s * (3 - 2 * s), h11 = s * s * (s - 1);
+    return h00 * ys[i] + h10 * h[i] * m[i] + h01 * ys[i + 1] + h11 * h[i] * m[i + 1];
+  };
+}
+// table rows -> SI columns: rho [kg/m3], cp [J/(kg K)], mu [Pa s], k [W/(m K)]
+function build(rows, conv, logMu) {   // logMu: interpolate ln μ (viscosity that changes by decades over the range)
+  const T = rows.map(r => r[0]), cols = rows.map(conv);
+  const f = {}; ["rho", "cp", "mu", "k"].forEach((key, j) => { f[key] = pchip(T, cols.map(c => c[j])); });
+  if (logMu) { const lm = pchip(T, cols.map(c => Math.log(c[2]))); f.mu = t => Math.exp(lm(t)); }
+  return { T, cols, range: [T[0], T[T.length - 1]], ...f };
+}
+const FLUIDS = {
+  water: { label: "Water (saturated liquid)", gas: false, ...build(WATER, r => [1000 / r[1], r[2] * 1000, r[3] * 1e-6, r[4] * 1e-3]),
+           src: "Incropera et al., Table A.6 (saturated liquid water)", note: "Liquid on the saturation line; pressure has a negligible effect on the liquid and is ignored." },
+  eg50:  { label: "Water / ethylene glycol 50/50 (by volume)", gas: false, ...build(EG50, r => [r[1], r[2] * 1000, r[3] * 1e-3, r[4]], true),
+           src: "ASHRAE Handbook — Fundamentals, ethylene glycol solutions, 50 % by volume (≈ 52.7 % by mass)",
+           note: "Freezes at about −37 °C and boils at about 107 °C at 1 atm. Inhibited commercial coolants can differ by a few per cent." },
+  air:   { label: "Dry air", gas: true, pRef: 1e5, ...build(AIR, r => [r[1], r[2] * 1000, r[3] * 1e-7, r[4] * 1e-3]),
+           src: "Incropera et al., Table A.4 (tabulated at 1 bar)", note: "Ideal gas: ρ scales with p, ν and α with 1/p; cₚ, μ, k and Pr do not depend on p." },
+};
+// key, name, symbol (HTML), SI unit, English unit, SI -> English factor
+const PROPS = [
+  ["rho", "Density", "ρ", "kg/m³", "lb/ft³", 0.062427961],
+  ["cp", "Specific heat capacity", "c<sub>p</sub>", "J/(kg·K)", "Btu/(lb·°F)", 1 / 4186.8],
+  ["nu", "Kinematic viscosity", "ν", "m²/s", "ft²/s", 1 / 0.09290304],
+  ["alpha", "Thermal diffusivity", "α", "m²/s", "ft²/h", 3600 / 0.09290304],
+  ["k", "Thermal conductivity", "k", "W/(m·K)", "Btu/(h·ft·°F)", 1 / 1.7307347],
+  ["mu", "Dynamic viscosity", "μ", "Pa·s", "lb/(ft·s)", 0.67196897],
+  ["Pr", "Prandtl number", "Pr", "–", "–", 1],
+];
+const P_UNITS = { atm: 101325, bar: 1e5, kPa: 1e3, Pa: 1, psi: 6894.757293168 };
+const P_ATM = 101325;
+
+function props(fluidKey, T, p = P_ATM) {   // all properties in SI at T [K], p [Pa]; throws outside the data range
+  const f = FLUIDS[fluidKey], [lo, hi] = f.range;
+  if (!(T >= lo - 1e-9 && T <= hi + 1e-9)) throw new Error(`T = ${fmtT(T)} is outside the data range ${fmtT(lo)} – ${fmtT(hi)}`);
+  if (f.gas && !(p > 0)) throw new Error("The pressure must be positive.");
+  const ratio = f.gas ? p / f.pRef : 1;
+  const rho = f.rho(T) * ratio, cp = f.cp(T), mu = f.mu(T), k = f.k(T);
+  return { rho, cp, mu, k, nu: mu / rho, alpha: k / (rho * cp), Pr: cp * mu / k };
+}
+
+// ---- number formatting: 4 significant digits, like the CommentariuM tool ----
+function fmt(v) {
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  if (a >= 1e-3 && a < 1e6) {
+    const digits = Math.max(0, 3 - Math.floor(Math.log10(a)));
+    return Number(v.toPrecision(4)).toFixed(digits).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  }
+  const [m, e] = v.toExponential(3).split("e");
+  return `${m.replace(/\.?0+$/, "")}·10${sup(parseInt(e, 10))}`;
+}
+const SUP = { "-": "⁻", 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+const sup = n => String(n).split("").map(c => SUP[c]).join("");
+const plainNum = v => Number(v.toPrecision(5)).toString();   // for the clipboard: a number a spreadsheet reads
+const toK = (v, u) => u === "K" ? v : u === "°C" ? v + 273.15 : (v - 32) * 5 / 9 + 273.15;
+const fromK = (T, u) => u === "K" ? T : u === "°C" ? T - 273.15 : (T - 273.15) * 9 / 5 + 32;
+const fmtT = T => { const u = $("Tu").value; return `${+fromK(T, u).toFixed(2)} ${u}`; };
+const $ = id => document.getElementById(id);
+function num(el) {   // a number typed in a field (2*pi, 1e-3, 3,5 also work); null when invalid
+  const t = el.value.trim().replace(/,/g, ".").replace(/−/g, "-").replace(/\^/g, "**");
+  if (!t || !/^[\d\s.eE+\-*/()pi]*$/.test(t)) return null;
+  try { const v = Function(`"use strict"; const pi = Math.PI; return (${t});`)(); return Number.isFinite(v) ? v : null; } catch (e) { return null; }
+}
+
+// ---- state kept between visits (this browser only) ----
+const SAVE_KEYS = ["fluid", "T", "Tu", "p", "pu", "plotProp", "t1", "t2", "dt"];
+function loadSaved() { try { return JSON.parse(localStorage.getItem("fluid-props-calc") || "{}"); } catch (e) { return {}; } }
+function save() { try { localStorage.setItem("fluid-props-calc", JSON.stringify(Object.fromEntries(SAVE_KEYS.map(k => [k, $(k).value])))); } catch (e) {} }
+
+for (const [k, f] of Object.entries(FLUIDS)) $("fluid").add(new Option(f.label, k));
+for (const [k, name] of PROPS) $("plotProp").add(new Option(name, k));
+$("fluid").value = "water"; $("plotProp").value = "mu";
+const saved = loadSaved();
+for (const k of SAVE_KEYS) if (saved[k] !== undefined && $(k)) { $(k).value = saved[k]; if ($(k).tagName === "SELECT" && $(k).selectedIndex < 0) $(k).selectedIndex = 0; }
+
+let current = null;   // { fluid, T, p, v }
+function update() {
+  const key = $("fluid").value, f = FLUIDS[key], Tu = $("Tu").value;
+  for (const id of ["p", "pu", "pLbl"]) $(id).style.opacity = f.gas ? 1 : 0.4;
+  $("p").disabled = $("pu").disabled = !f.gas;
+  $("pNote").textContent = f.gas ? "" : "not used";
+  const [lo, hi] = f.range;
+  $("range").textContent = `Data range ${+fromK(lo, Tu).toFixed(2)} – ${+fromK(hi, Tu).toFixed(2)} ${Tu}. Source: ${f.src}.`;
+  $("note").textContent = f.note;
+  $("tblU").textContent = Tu;
+  const Tv = num($("T")), pv = num($("p"));
+  $("T").classList.toggle("bad", Tv === null);
+  $("p").classList.toggle("bad", f.gas && (pv === null || pv <= 0));
+  let err = "", v = null, T = null, p = P_ATM;
+  if (Tv === null) err = "Enter a temperature.";
+  else {
+    T = toK(Tv, Tu);
+    if (f.gas) p = pv === null ? NaN : pv * P_UNITS[$("pu").value];
+    try { v = props(key, T, p); } catch (e) { err = e.message; }
+  }
+  if (err && Tv !== null) $("T").classList.toggle("bad", !/pressure/i.test(err));
+  current = v ? { fluid: key, T, p, v } : null;
+  $("err").textContent = err;
+  $("res").tBodies[0].innerHTML = PROPS.map(([k, name, sym, si, en, fac]) =>
+    `<tr><td>${name}</td><td class="sym">${sym}</td><td class="num">${v ? fmt(v[k]) : "—"}</td><td class="u">${si}</td>` +
+    `<td class="num">${v ? fmt(v[k] * fac) : "—"}</td><td class="u">${en}</td></tr>`).join("");
+  drawPlot(); buildTable(); save();
+}
+
+// ---- the curve of one property over the fluid's range ----
+function drawPlot() {
+  const cv = $("plot"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const key = $("fluid").value, f = FLUIDS[key], pk = $("plotProp").value, prop = PROPS.find(r => r[0] === pk), Tu = $("Tu").value;
+  const pv = num($("p")), p = f.gas && pv > 0 ? pv * P_UNITS[$("pu").value] : P_ATM;
+  const [lo, hi] = f.range, N = 300, xs = [], ys = [];
+  for (let i = 0; i <= N; i++) { const T = lo + (hi - lo) * i / N; xs.push(fromK(T, Tu)); ys.push(props(key, Math.min(T, hi), p)[pk]); }
+  const logY = (pk === "mu" || pk === "nu") && Math.max(...ys) / Math.min(...ys) > 20;   // viscosity of liquids spans decades
+  const ty = y => logY ? Math.log10(y) : y;
+  let y0 = Math.min(...ys.map(ty)), y1 = Math.max(...ys.map(ty));
+  if (y1 - y0 < 1e-12 * Math.abs(y1 || 1)) { y0 -= 1; y1 += 1; }
+  const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+  const L = 74, R = 14, T0 = 12, B = 40, pw = W - L - R, ph = H - T0 - B;
+  const X = x => L + (x - xs[0]) / (xs[N] - xs[0]) * pw, Y = y => T0 + ph - (ty(y) - y0) / (y1 - y0) * ph;
+  g.font = "12px system-ui, sans-serif"; g.lineWidth = 1;
+  // ticks
+  const nice = (a, b, n) => { const s = (b - a) / n, mag = 10 ** Math.floor(Math.log10(s)), r = s / mag;
+    const st = (r < 1.5 ? 1 : r < 3 ? 2 : r < 7 ? 5 : 10) * mag, out = []; for (let v = Math.ceil(a / st) * st; v <= b + st * 1e-9; v += st) out.push(+v.toPrecision(12)); return out; };
+  g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.textAlign = "center";
+  for (const x of nice(xs[0], xs[N], 8)) { g.beginPath(); g.moveTo(X(x), T0); g.lineTo(X(x), T0 + ph); g.stroke(); g.fillText(String(x), X(x), T0 + ph + 16); }
+  g.textAlign = "right";
+  const yt = logY ? (() => { const out = []; for (let e = Math.floor(y0); e <= Math.ceil(y1); e++) for (const m of [1, 2, 5]) { const v = Math.log10(m) + e; if (v >= y0 && v <= y1) out.push(v); } return out; })() : nice(y0, y1, 6);
+  for (const t of yt) { const yy = T0 + ph - (t - y0) / (y1 - y0) * ph; g.beginPath(); g.moveTo(L, yy); g.lineTo(L + pw, yy); g.stroke(); g.fillText(fmt(logY ? 10 ** t : t), L - 6, yy + 4); }
+  g.strokeStyle = css("--line"); g.strokeRect(L + 0.5, T0 + 0.5, pw, ph);
+  g.textAlign = "center"; g.fillStyle = css("--text");
+  g.fillText(`T [${Tu}]`, L + pw / 2, H - 6);
+  g.save(); g.translate(14, T0 + ph / 2); g.rotate(-Math.PI / 2);
+  g.fillText(`${prop[1]} [${prop[3]}]${logY ? "  (log scale)" : ""}`, 0, 0); g.restore();
+  // table points (tabulated properties only; derived ones are computed from them)
+  g.save(); g.beginPath(); g.rect(L, T0, pw, ph); g.clip();
+  g.strokeStyle = css("--curve"); g.lineWidth = 2; g.beginPath();
+  xs.forEach((x, i) => i ? g.lineTo(X(x), Y(ys[i])) : g.moveTo(X(x), Y(ys[i]))); g.stroke();
+  g.fillStyle = css("--curve");
+  for (const T of f.T) { const y = props(key, T, p)[pk]; g.beginPath(); g.arc(X(fromK(T, Tu)), Y(y), 2.6, 0, 7); g.fill(); }
+  if (current && current.fluid === key) {
+    const y = current.v[pk], x = fromK(current.T, Tu);
+    g.strokeStyle = css("--dot"); g.lineWidth = 1; g.setLineDash([4, 3]);
+    g.beginPath(); g.moveTo(X(x), T0 + ph); g.lineTo(X(x), Y(y)); g.lineTo(L, Y(y)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css("--dot"); g.beginPath(); g.arc(X(x), Y(y), 5, 0, 7); g.fill();
+  }
+  g.restore();
+}
+
+// ---- property table over a temperature range ----
+let tblRows = [];
+function buildTable() {
+  const key = $("fluid").value, f = FLUIDS[key], Tu = $("Tu").value;
+  const a = num($("t1")), b = num($("t2")), s = num($("dt"));
+  const pv = num($("p")), p = f.gas && pv > 0 ? pv * P_UNITS[$("pu").value] : P_ATM;
+  const tb = $("tbl").querySelector("table");
+  tb.tHead.innerHTML = `<tr><th class="num">T [${Tu}]</th>` + PROPS.map(([, , sym, si]) => `<th class="num">${sym} [${si}]</th>`).join("") + "</tr>";
+  tblRows = []; let err = "";
+  if (a === null || b === null || s === null || s <= 0) err = "Enter from, to and a positive step.";
+  else if ((Math.abs(b - a) / s) > 2000) err = "Too many rows (2000 at most): use a larger step.";
+  else {
+    const dir = b >= a ? 1 : -1, n = Math.floor(Math.abs(b - a) / s + 1e-9);
+    let skipped = 0;
+    for (let i = 0; i <= n; i++) {
+      const t = +(a + dir * i * s).toPrecision(12);
+      try { tblRows.push([t, props(key, toK(t, Tu), p)]); } catch (e) { skipped++; }
+    }
+    if (skipped) err = `${skipped} temperature${skipped > 1 ? "s" : ""} outside the data range left out.`;
+  }
+  tb.tBodies[0].innerHTML = tblRows.map(([t, v]) => `<tr><td class="num">${t}</td>` + PROPS.map(([k]) => `<td class="num">${fmt(v[k])}</td>`).join("") + "</tr>").join("");
+  $("tblErr").textContent = err;
+}
+
+// ---- clipboard (tab-separated: pastes as a table into a spreadsheet or a CommentariuM sheet) ----
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  const old = btn.textContent; btn.textContent = "Copied"; setTimeout(() => btn.textContent = old, 1200);
+}
+const plainSym = s => s.replace(/<sub>(.*?)<\/sub>/g, "_$1");
+$("copyRes").onclick = e => {
+  if (!current) return;
+  const f = FLUIDS[current.fluid], Tu = $("Tu").value;
+  const lines = [`${f.label}\tT = ${+fromK(current.T, Tu).toFixed(4)} ${Tu}${f.gas ? `\tp = ${plainNum(current.p)} Pa` : ""}`,
+    ["Property", "Symbol", "SI", "SI unit", "English", "English unit"].join("\t"),
+    ...PROPS.map(([k, name, sym, si, en, fac]) => [name, plainSym(sym), plainNum(current.v[k]), si, plainNum(current.v[k] * fac), en].join("\t"))];
+  copyText(lines.join("\n"), e.currentTarget);
+};
+$("copyTbl").onclick = e => {
+  if (!tblRows.length) return;
+  const Tu = $("Tu").value;
+  const head = [`T [${Tu}]`, ...PROPS.map(([, , sym, si]) => `${plainSym(sym)} [${si}]`)].join("\t");
+  copyText([head, ...tblRows.map(([t, v]) => [t, ...PROPS.map(([k]) => plainNum(v[k]))].join("\t"))].join("\n"), e.currentTarget);
+};
+
+// when the temperature unit changes, convert the numbers already typed
+let lastTu = $("Tu").value;
+$("Tu").addEventListener("change", () => {
+  const u = $("Tu").value;
+  for (const id of ["T", "t1", "t2"]) { const v = num($(id)); if (v !== null) $(id).value = +fromK(toK(v, lastTu), u).toFixed(2); }
+  const s = num($("dt")); if (s !== null && (lastTu === "°F") !== (u === "°F")) $("dt").value = +(u === "°F" ? s * 9 / 5 : s * 5 / 9).toFixed(3);
+  lastTu = u; update();
+});
+for (const id of ["fluid", "pu", "plotProp"]) $(id).addEventListener("change", update);
+for (const id of ["T", "p", "t1", "t2", "dt"]) $(id).addEventListener("input", update);
+window.addEventListener("resize", drawPlot);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawPlot);
+update();
+window.FluidCalc = { props, FLUIDS, PROPS };   // for testing
+</script>
+</body>
+</html>
